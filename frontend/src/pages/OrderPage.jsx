@@ -97,22 +97,26 @@ export default function OrderPage() {
     }
   }, [restaurant, draftItems, location.key]); // location.key detects re-navigation to the same URL
 
+  // Functional updates: each click builds on the latest cart, so two quick
+  // clicks before a re-render both count instead of the second overwriting
+  // the first.
   function addItem(item) {
-    const existing = items.find((i) => i.name === item.name);
-    if (existing) {
-      setItems(items.map((i) => (i.name === item.name ? { ...i, quantity: i.quantity + 1 } : i)));
-      return;
-    }
-    setItems([...items, { ...item, quantity: 1 }]);
+    setItems((current) =>
+      current.some((i) => i.name === item.name)
+        ? current.map((i) => (i.name === item.name ? { ...i, quantity: i.quantity + 1 } : i))
+        : [...current, { ...item, quantity: 1 }]
+    );
   }
 
   function increase(item) {
-    setItems(items.map((i) => (i.name === item.name ? { ...i, quantity: i.quantity + 1 } : i)));
+    setItems((current) =>
+      current.map((i) => (i.name === item.name ? { ...i, quantity: i.quantity + 1 } : i))
+    );
   }
 
   function decrease(item) {
-    setItems(
-      items
+    setItems((current) =>
+      current
         .map((i) => (i.name === item.name ? { ...i, quantity: i.quantity - 1 } : i))
         .filter((i) => i.quantity > 0)
     );
