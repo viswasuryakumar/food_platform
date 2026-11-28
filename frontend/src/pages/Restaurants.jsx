@@ -13,6 +13,10 @@ import {
   saveLocation,
 } from "../lib/location";
 
+const PAGE_SIZE = 10;
+const AREA_REFRESH_MS = 4000;
+const MAX_AREA_REFRESHES = 30;
+
 const NUMBER_WORDS = {
   a: 1,
   an: 1,
@@ -172,6 +176,10 @@ export default function Restaurants() {
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [totalCount, setTotalCount] = useState(0);
+  /** Server's status for the chosen area: "ready", "importing" or "failed". */
+  const [areaStatus, setAreaStatus] = useState("");
+  const [refreshTick, setRefreshTick] = useState(0);
 
   // ---------- Smart Order / assistant state ----------
   const [assistantEnabled, setAssistantEnabled] = useState(false);
@@ -277,10 +285,12 @@ export default function Restaurants() {
     }
     let cancelled = false;
     async function fetchRestaurants() {
-      setLoading(true);
+      // Background refreshes while an area loads keep the current cards on
+      // screen instead of flashing the skeleton every few seconds.
+      if (refreshTick === 0) setLoading(true);
       setError("");
       try {
-        const params = new URLSearchParams({ page, limit: 12 });
+        const params = new URLSearchParams({ page, limit: PAGE_SIZE });
         if (search.trim()) params.set("q", search.trim());
         if (pointLat !== undefined && pointLng !== undefined) {
           params.set("lat", String(pointLat));
@@ -292,6 +302,8 @@ export default function Restaurants() {
         const data = res.data || {};
         setRestaurants(data.restaurants || []);
         setTotalPages(data.pages || 1);
+        setTotalCount(data.total ?? (data.restaurants || []).length);
+        setAreaStatus(data.coverage?.status || "");
       } catch (err) {
         if (cancelled) return;
         console.error("Error fetching restaurants:", err);
@@ -302,7 +314,24 @@ export default function Restaurants() {
     }
     fetchRestaurants();
     return () => { cancelled = true; };
-  }, [search, page, pointLat, pointLng, radius, needsLocation, pendingQuery]);
+  }, [search, page, pointLat, pointLng, radius, needsLocation, pendingQuery, refreshTick]);
+
+  // A new area is being fetched from OpenStreetMap on the server. Ask again
+  // every few seconds until it is ready, giving up after about two minutes.
+  useEffect(() => {
+    if (areaStatus !== "importing") return undefined;
+    if (refreshTick >= MAX_AREA_REFRESHES) {
+      setAreaStatus("failed");
+      return undefined;
+    }
+    const timer = setTimeout(() => setRefreshTick((n) => n + 1), AREA_REFRESH_MS);
+    return () => clearTimeout(timer);
+  }, [areaStatus, refreshTick]);
+
+  // A new location starts its own wait.
+  useEffect(() => {
+    setRefreshTick(0);
+  }, [pointLat, pointLng]);
 
   // Fetch the full catalog (with menus) lazily when Smart Order is opened
   const catalogFetchedRef = useRef(false);
@@ -579,9 +608,31 @@ export default function Restaurants() {
         </p>
       )}
 
-      {needsLocation ? null : loading || pendingQuery ? (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {[...Array(6)].map((_, i) => (
+      {!needsLocation && point && areaStatus === "importing" && (
+        <div
+          role="status"
+          className="flex items-center gap-3 rounded-xl border border-[#e4d6c6] bg-[#f8efe5] px-4 py-3 text-sm text-[#5f5143]"
+        >
+          <span className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-[#c8a993] border-t-transparent" aria-hidden="true" />
+          <span>
+            First time anyone has looked here — loading this area's restaurants from OpenStreetMap.
+            This can take up to a minute; the list updates by itself.
+          </span>
+        </div>
+      )}
+
+      {!needsLocation && point && areaStatus === "failed" && restaurants.length === 0 && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-[#e8c9bc] bg-[#f9e7df] px-4 py-3 text-sm text-[#8a4330]">
+          <span>OpenStreetMap didn't respond, so this area couldn't be loaded yet.</span>
+          <button type="button" className="font-semibold underline" onClick={() => setRefreshTick((n) => n + 1)}>
+            Try again
+          </button>
+        </div>
+      )}
+
+      {needsLocation ? null : loading || pendingQuery || (areaStatus === "importing" && restaurants.length === 0) ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {[...Array(4)].map((_, i) => (
             <div key={i} className="surface h-44 animate-pulse" />
           ))}
         </div>
@@ -593,8 +644,9 @@ export default function Restaurants() {
                 No restaurants within {radiusLabel(radius)} of {location.label || "this location"}
               </p>
               <p className="muted mt-1 text-sm">
-                {search.trim() ? "Try another search term, or " : ""}
-                Our kitchens are currently around downtown San Jose.
+                {search.trim()
+                  ? "Try another search term or a wider radius."
+                  : "OpenStreetMap doesn't list any restaurants this close. Try a wider radius."}
               </p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
                 {radius < MAX_RADIUS && (
@@ -618,11 +670,18 @@ export default function Restaurants() {
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {restaurants.map((rest) => (
-            <RestaurantCard key={rest._id} rest={rest} />
-          ))}
-        </div>
+        <>
+          <p className="muted text-sm">
+            {totalCount} restaurant{totalCount === 1 ? "" : "s"}
+            {point ? ` within ${radiusLabel(radius)}, nearest first` : ""}
+            {totalPages > 1 ? ` · showing ${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, totalCount)}` : ""}
+          </p>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {restaurants.map((rest) => (
+              <RestaurantCard key={rest._id} rest={rest} />
+            ))}
+          </div>
+        </>
       )}
 
       {/* Pagination controls */}

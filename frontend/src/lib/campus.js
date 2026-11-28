@@ -14,9 +14,3 @@ export const DROPOFF_POINTS = [
   { id: "event-center", label: "Event Center", lat: 37.3353, lng: -121.88 },
   { id: "campus-village", label: "Campus Village", lat: 37.3348, lng: -121.8775 },
 ];
-
-export const DEFAULT_DROPOFF_ID = DROPOFF_POINTS[0].id;
-
-export function dropoffById(id) {
-  return DROPOFF_POINTS.find((point) => point.id === id) || DROPOFF_POINTS[0];
-}

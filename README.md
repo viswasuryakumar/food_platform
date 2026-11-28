@@ -113,12 +113,18 @@ Pay with card `4242 4242 4242 4242`, any future expiry and any CVC. Card details
 
 ## Real data and live tracking
 
+Customers choose where they are ordering from (an address, a city, their device location, or by asking the AI assistant, e.g. "show restaurants in Austin, Texas"), and the restaurants page lists what is nearby, nearest first, 10 per page.
+
+Restaurants are loaded **on demand**. The first time anyone browses an area, the restaurant service fetches every named restaurant, fast-food place and café within about 2.5 miles from OpenStreetMap in the background, while the page shows a loading notice and refreshes itself. That usually takes 10–60 seconds. Later searches there are served straight from MongoDB, and each area is refreshed after 30 days. Preloading the whole country isn't practical: the US alone has over a million listings, more than a free MongoDB tier holds, and the public Overpass API doesn't allow bulk downloads.
+
+To preload an area ahead of a demo:
+
 ```bash
-npm run import:osm                       # restaurants around the default campus
-npm run import:osm -- --lat 37.87 --lng -122.26 --radius 800 --limit 20
+npm run import:osm -- --lat 41.88 --lng -87.63 --radius 3000 --limit 300
+npm run import:osm -- --varied --limit 20      # a varied sample near campus
 ```
 
-The importer is idempotent; running it again updates restaurants in place.
+Set `AUTO_IMPORT_AREAS=false` in `services/restaurant-service/.env` to turn on-demand loading off. The importer is idempotent; running it again updates restaurants in place.
 
 | What | Source | Real? |
 | --- | --- | --- |

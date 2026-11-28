@@ -3,7 +3,12 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import api from "../api/axiosInstance";
 import NutritionInfo from "../components/NutritionInfo";
-import { DEFAULT_DROPOFF_ID, DROPOFF_POINTS, dropoffById } from "../lib/campus";
+import { DROPOFF_POINTS } from "../lib/campus";
+import { haversineM } from "../lib/geo";
+import { loadSavedLocation } from "../lib/location";
+
+/** Kept under the order service's 30 km limit so a listed drop-off is never rejected. */
+const MAX_DROPOFF_DISTANCE_M = 25000;
 
 function normalizeName(value) {
   return String(value || "")
@@ -25,7 +30,7 @@ export default function OrderPage() {
   const [loading, setLoading] = useState(true);
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState("");
-  const [dropoffId, setDropoffId] = useState(DEFAULT_DROPOFF_ID);
+  const [dropoffId, setDropoffId] = useState("");
 
   useEffect(() => {
     async function fetchRestaurant() {
@@ -46,8 +51,33 @@ export default function OrderPage() {
   }, [restaurantId]);
 
   const menu = restaurant?.menu || [];
-  /** Live tracking needs a route, which needs the restaurant's coordinates. */
-  const canTrack = restaurant?.location?.coordinates?.length === 2;
+  const coordinates = restaurant?.location?.coordinates;
+  const restaurantLat = coordinates?.length === 2 ? coordinates[1] : undefined;
+  const restaurantLng = coordinates?.length === 2 ? coordinates[0] : undefined;
+  const restaurantPoint = restaurantLat !== undefined ? { lat: restaurantLat, lng: restaurantLng } : null;
+
+  /**
+   * Where the order can go: the location the customer chose on the
+   * Restaurants page first, then the campus drop-off points — but only those
+   * within delivery range of this restaurant. A Chicago restaurant cannot
+   * deliver to a San Jose campus building.
+   */
+  const dropoffOptions = useMemo(() => {
+    if (restaurantLat === undefined) return [];
+    const here = { lat: restaurantLat, lng: restaurantLng };
+    const saved = loadSavedLocation();
+    const options = [
+      ...(saved
+        ? [{ id: "my-location", label: `My location: ${saved.label || "chosen spot"}`, lat: saved.lat, lng: saved.lng }]
+        : []),
+      ...DROPOFF_POINTS,
+    ];
+    return options.filter((point) => haversineM(point, here) <= MAX_DROPOFF_DISTANCE_M);
+  }, [restaurantLat, restaurantLng]);
+
+  const selectedDropoff = dropoffOptions.find((point) => point.id === dropoffId) || dropoffOptions[0];
+  /** Live tracking needs both ends of the trip: a located restaurant and a reachable drop-off. */
+  const canTrack = Boolean(restaurantPoint && selectedDropoff);
   const draftItems = useMemo(
     () =>
       Array.isArray(location.state?.draftItems)
@@ -144,7 +174,7 @@ export default function OrderPage() {
     try {
       // Only names and quantities are sent. The server prices the order from
       // the restaurant's own menu, so a tampered price here would be ignored.
-      const dropoff = dropoffById(dropoffId);
+      const dropoff = selectedDropoff;
       const res = await api.post("/api/orders", {
         restaurantId,
         items: items.map((item) => ({ name: item.name, quantity: item.quantity })),
@@ -257,16 +287,23 @@ export default function OrderPage() {
               <select
                 id="dropoff"
                 className="input-field"
-                value={dropoffId}
+                value={selectedDropoff.id}
                 onChange={(e) => setDropoffId(e.target.value)}
               >
-                {DROPOFF_POINTS.map((point) => (
+                {dropoffOptions.map((point) => (
                   <option key={point.id} value={point.id}>
                     {point.label}
                   </option>
                 ))}
               </select>
             </div>
+          )}
+
+          {restaurantPoint && !canTrack && (
+            <p className="muted mt-4 border-t border-[#eadfce] pt-4 text-xs">
+              This restaurant is too far from your chosen location for delivery tracking. Set your
+              location on the Restaurants page to get a live delivery map.
+            </p>
           )}
 
           <div className="mt-4 border-t border-[#eadfce] pt-4">

@@ -9,6 +9,7 @@ const MenuItem = require("./models/MenuItem");
 const { safeRebuild, dropMenuProjection } = require("./lib/menuProjection");
 const { lookupNutrition } = require("./lib/nutrition");
 const { geocode } = require("./lib/geocode");
+const { ensureCoverage } = require("./lib/areaImport");
 const { validate } = require("./lib/validate");
 const { HttpError, asyncHandler, errorHandler, notFoundHandler } = require("./lib/http");
 
@@ -160,6 +161,16 @@ app.get(
     // restaurant's distance. $geoNear must be the first pipeline stage and
     // takes the text filter as its own `query`, so both apply in one pass.
     if (lat !== undefined && lng !== undefined) {
+      // First visit to an area starts a background import from OpenStreetMap;
+      // the response says so, and the client re-asks until it is "ready".
+      let coverage;
+      try {
+        coverage = await ensureCoverage({ lat, lng });
+      } catch (err) {
+        console.warn(`[restaurant-service] coverage check failed: ${err.message}`);
+        coverage = { status: "failed" };
+      }
+
       const [result] = await Restaurant.aggregate([
         {
           $geoNear: {
@@ -181,7 +192,14 @@ app.get(
 
       const total = result.total[0]?.n || 0;
       const restaurants = result.restaurants.map((r) => ({ ...r, distanceM: Math.round(r.distanceM) }));
-      return res.json({ restaurants, total, page, pages: Math.ceil(total / limit) || 1, radius });
+      return res.json({
+        restaurants,
+        total,
+        page,
+        pages: Math.ceil(total / limit) || 1,
+        radius,
+        coverage: { status: coverage.status },
+      });
     }
 
     const sortBy = {

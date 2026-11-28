@@ -7,6 +7,10 @@ const Restaurant = require("../models/Restaurant");
 const GeocodeCache = require("../models/GeocodeCache");
 const { geocode, toPlaces, shortLabel } = require("../lib/geocode");
 
+// These tests cover searching restaurants already in the database; on-demand
+// area imports are covered in areaImport.test.js.
+process.env.AUTO_IMPORT_AREAS = "false";
+
 let mongod;
 const realFetch = global.fetch;
 const OWNER_ID = "507f1f77bcf86cd799439011";
