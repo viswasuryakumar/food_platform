@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import api from "../api/axiosInstance";
 import { adminActionsFor, STATUS_LABELS } from "../lib/orderStatus";
+import OrderIdButton from "../components/OrderIdButton";
+import { formatOrderDate } from "../lib/orderFormat";
+
+const TABS = [
+  { id: "orders", label: "Orders" },
+  { id: "restaurants", label: "Restaurants" },
+  { id: "create", label: "Add restaurant" },
+];
 
 export default function AdminDashboard() {
   const [orders, setOrders] = useState([]);
@@ -12,6 +20,11 @@ export default function AdminDashboard() {
   const [itemName, setItemName] = useState("");
   const [itemPrice, setItemPrice] = useState("");
   const [error, setError] = useState("");
+  // Orders first: advancing them is the day-to-day job. Restaurants and the
+  // create form are occasional tasks, so they sit behind their own tabs
+  // instead of pushing the order board down the page.
+  const [tab, setTab] = useState("orders");
+  const [onlyActionable, setOnlyActionable] = useState(false);
 
   const fetchOrders = useCallback(async () => {
     try {
@@ -71,6 +84,7 @@ export default function AdminDashboard() {
       setCuisine("");
       setMenu([]);
       fetchRestaurants();
+      setTab("restaurants");
     } catch (err) {
       console.error("Create restaurant error:", err);
       setError(err.apiMessage || "Failed to create restaurant.");
@@ -104,6 +118,11 @@ export default function AdminDashboard() {
     }
   }
 
+  const needsAction = (order) => adminActionsFor(order.status).length > 0;
+  const actionableCount = orders.filter(needsAction).length;
+  const visibleOrders = onlyActionable ? orders.filter(needsAction) : orders;
+  const tabCounts = { orders: actionableCount, restaurants: restaurants.length };
+
   return (
     <section className="view-shell space-y-6">
       <header className="surface p-6 md:p-7">
@@ -120,8 +139,48 @@ export default function AdminDashboard() {
         </p>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_1fr]">
-        <section className="surface p-6">
+      <div role="tablist" aria-label="Admin sections" className="flex flex-wrap gap-2">
+        {TABS.map((t) => {
+          const selected = tab === t.id;
+          const count = tabCounts[t.id];
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              id={`admin-tab-${t.id}`}
+              aria-selected={selected}
+              aria-controls={`admin-panel-${t.id}`}
+              onClick={() => setTab(t.id)}
+              className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
+                selected
+                  ? "border-[#2e2721] bg-[#2e2721] text-white"
+                  : "border-[#eadfce] bg-white/70 text-[#4a4036] hover:bg-[#f6eee4]"
+              }`}
+            >
+              {t.label}
+              {count > 0 && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs ${
+                    selected ? "bg-white/20 text-white" : "bg-[#efe4d6] text-[#5f5143]"
+                  }`}
+                  title={t.id === "orders" ? "Orders waiting for you" : undefined}
+                >
+                  {count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === "create" && (
+        <section
+          role="tabpanel"
+          id="admin-panel-create"
+          aria-labelledby="admin-tab-create"
+          className="surface max-w-2xl p-6"
+        >
           <h2 className="text-xl font-semibold">Create Restaurant</h2>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <input
@@ -202,11 +261,17 @@ export default function AdminDashboard() {
             Create Restaurant
           </button>
         </section>
+      )}
 
-        <section className="space-y-6">
-          <div className="surface p-6">
+      {tab === "restaurants" && (
+        <section
+          role="tabpanel"
+          id="admin-panel-restaurants"
+          aria-labelledby="admin-tab-restaurants"
+          className="surface p-6"
+        >
             <h2 className="text-xl font-semibold">Restaurants</h2>
-            <div className="mt-4 space-y-3">
+            <div className="mt-4 grid gap-3 md:grid-cols-2">
               {restaurants.map((rest) => (
                 <article key={rest._id} className="surface-soft p-3">
                   <p className="font-semibold text-[#2f2922]">{rest.name}</p>
@@ -223,23 +288,54 @@ export default function AdminDashboard() {
               ))}
               {restaurants.length === 0 && <p className="muted text-sm">No restaurants yet.</p>}
             </div>
-          </div>
+        </section>
+      )}
 
-          <div className="surface p-6">
-            <h2 className="text-xl font-semibold">Orders</h2>
-            <div className="mt-4 space-y-3">
-              {orders.map((order) => {
+      {tab === "orders" && (
+        <section
+          role="tabpanel"
+          id="admin-panel-orders"
+          aria-labelledby="admin-tab-orders"
+          className="surface p-6"
+        >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-xl font-semibold">Orders</h2>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-[#4a4036]">
+                  <input
+                    type="checkbox"
+                    checked={onlyActionable}
+                    onChange={(e) => setOnlyActionable(e.target.checked)}
+                    className="h-4 w-4 accent-[#b4583c]"
+                  />
+                  Needs action only ({actionableCount})
+                </label>
+                <button type="button" onClick={fetchOrders} className="btn-soft px-3 py-1.5">
+                  Refresh
+                </button>
+              </div>
+            </div>
+            <div className="mt-4 grid gap-3 md:grid-cols-2">
+              {visibleOrders.map((order) => {
                 // Only transitions the server will accept from this state are
                 // offered, so the dashboard cannot present a button that 409s.
                 const actions = adminActionsFor(order.status);
 
                 return (
                   <article key={order._id} className="surface-soft p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-medium text-[#75695d]">#{order._id}</p>
-                      <span className="status-pill">
-                        {STATUS_LABELS[order.status] || order.status}
-                      </span>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-[#2f2922]">
+                          {order.restaurantName || "Restaurant"}
+                        </p>
+                        <p className="muted text-xs">{formatOrderDate(order.createdAt)}</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <OrderIdButton id={order._id} />
+                        <span className="status-pill">
+                          {STATUS_LABELS[order.status] || order.status}
+                        </span>
+                      </div>
                     </div>
                     <div className="mt-2 space-y-1 text-sm text-[#4a4036]">
                       {order.items.map((item, i) => (
@@ -274,11 +370,14 @@ export default function AdminDashboard() {
                   </article>
                 );
               })}
-              {orders.length === 0 && <p className="muted text-sm">No orders yet.</p>}
+              {visibleOrders.length === 0 && (
+                <p className="muted text-sm">
+                  {orders.length === 0 ? "No orders yet." : "Nothing needs your attention right now."}
+                </p>
+              )}
             </div>
-          </div>
         </section>
-      </div>
+      )}
     </section>
   );
 }

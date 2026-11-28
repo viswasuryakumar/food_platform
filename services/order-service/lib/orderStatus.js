@@ -38,7 +38,8 @@ const TRANSITION_ROLES = Object.freeze({
   paid: ["system"],
   preparing: ["restaurant_admin"],
   "on-the-way": ["restaurant_admin"],
-  delivered: ["restaurant_admin"],
+  // "system" is the courier tracker, which completes a trip on arrival.
+  delivered: ["restaurant_admin", "system"],
   cancelled: ["user", "restaurant_admin"],
 });
 

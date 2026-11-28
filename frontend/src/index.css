@@ -250,6 +250,41 @@
     background: rgba(255, 251, 245, 0.95);
     @apply inline-flex rounded-full px-3 py-1 text-xs font-semibold capitalize;
   }
+
+  /* Delivery map. `isolation` keeps Leaflet's high z-indexes below the navbar. */
+  .delivery-map {
+    height: 340px;
+    width: 100%;
+    isolation: isolate;
+  }
+
+  .map-pin {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border: 2px solid #fff;
+    border-radius: 9999px;
+    box-shadow: 0 3px 8px rgba(53, 43, 32, 0.35);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .map-pin-restaurant {
+    background: #2e2721;
+  }
+
+  .map-pin-dropoff {
+    background: #4a7c59;
+  }
+
+  .map-pin-courier {
+    background: #b4583c;
+    font-size: 17px;
+  }
 }
 
 @media (max-width: 1023px) {

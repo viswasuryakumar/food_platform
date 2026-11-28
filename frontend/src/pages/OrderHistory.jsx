@@ -3,12 +3,15 @@ import { Link } from "react-router-dom";
 import api from "../api/axiosInstance";
 import { useSelector } from "react-redux";
 import { STATUS_LABELS } from "../lib/orderStatus";
+import OrderIdButton from "../components/OrderIdButton";
+import { formatOrderDate } from "../lib/orderFormat";
 
 export default function OrderHistory() {
   const { token } = useSelector((state) => state.auth);
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [legacyNames, setLegacyNames] = useState({});
 
   useEffect(() => {
     async function fetchOrders() {
@@ -32,6 +35,35 @@ export default function OrderHistory() {
       setLoading(false);
     }
   }, [token]);
+
+  /**
+   * New orders carry the restaurant's name. Orders placed before that was
+   * stored only have its id, so look those names up — once, and only if needed.
+   */
+  const needsLegacyNames = orders.some((order) => !order.restaurantName);
+
+  useEffect(() => {
+    if (!needsLegacyNames) return undefined;
+    let cancelled = false;
+
+    api
+      .get("/api/restaurants")
+      .then((res) => {
+        if (cancelled) return;
+        const names = {};
+        for (const restaurant of Array.isArray(res.data) ? res.data : []) {
+          names[restaurant._id] = restaurant.name;
+        }
+        setLegacyNames(names);
+      })
+      .catch(() => {
+        // Non-essential: the card falls back to a generic label.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [needsLegacyNames]);
 
   return (
     <section className="view-shell space-y-6">
@@ -64,10 +96,17 @@ export default function OrderHistory() {
             <article key={order._id} className="surface p-5 md:p-6">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="text-xs uppercase tracking-wide text-[#8a7c6d]">Order ID</p>
-                  <p className="text-sm font-semibold text-[#3d352d]">{order._id}</p>
+                  <h2 className="text-lg font-semibold text-[#2e2721]">
+                    {order.restaurantName || legacyNames[order.restaurantId] || "Restaurant"}
+                  </h2>
+                  <p className="muted text-sm">
+                    {formatOrderDate(order.createdAt) || "Date unavailable"}
+                  </p>
                 </div>
-                <span className="status-pill">{STATUS_LABELS[order.status] || order.status}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <OrderIdButton id={order._id} />
+                  <span className="status-pill">{STATUS_LABELS[order.status] || order.status}</span>
+                </div>
               </div>
 
               <div className="mt-4 grid gap-2">

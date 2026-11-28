@@ -8,6 +8,8 @@ const Order = require("./models/Order");
 const { checkTransition, nextStatuses } = require("./lib/orderStatus");
 const { priceOrder } = require("./lib/pricing");
 const { publishOrderEvent } = require("./lib/notifier");
+const { planDelivery, restaurantPoint, withinRange } = require("./lib/delivery");
+const { startCourier } = require("./lib/courier");
 const { validate } = require("./lib/validate");
 const { HttpError, asyncHandler, errorHandler, notFoundHandler } = require("./lib/http");
 
@@ -58,7 +60,18 @@ const createOrderSchema = z.object({
     )
     .min(1, "An order must contain at least one item")
     .max(50),
+  /** Where to deliver. Optional: without it the order simply has no live map. */
+  dropoff: z
+    .object({
+      label: z.string().trim().max(120).optional(),
+      lat: z.number().min(-90).max(90),
+      lng: z.number().min(-180).max(180),
+    })
+    .optional(),
 });
+
+/** The route polyline is large and only the tracking page needs it. */
+const LIST_PROJECTION = "-delivery.route";
 
 const updateStatusSchema = z.object({
   status: z.string().trim().min(1),
@@ -103,6 +116,7 @@ app.get(
 
     const [orders, total] = await Promise.all([
       Order.find(filter)
+        .select(LIST_PROJECTION)
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -123,6 +137,7 @@ app.get(
 
     const [orders, total] = await Promise.all([
       Order.find({ userId: req.user.id })
+        .select(LIST_PROJECTION)
         .sort({ createdAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
@@ -138,14 +153,28 @@ app.post(
   "/orders",
   validate(createOrderSchema),
   asyncHandler(async (req, res) => {
-    const { restaurantId, items } = req.body;
+    const { restaurantId, items, dropoff } = req.body;
 
     // Prices come from the restaurant's menu, never from the request body.
     const priced = await priceOrder(restaurantId, items);
 
+    // Live tracking needs both ends of the trip. A restaurant without a known
+    // position still takes orders; they just have no map.
+    const restaurantLocation = restaurantPoint(priced.restaurant);
+    if (restaurantLocation && dropoff && !withinRange(restaurantLocation, dropoff)) {
+      throw new HttpError(
+        422,
+        "That delivery location is too far from this restaurant",
+        "DROPOFF_OUT_OF_RANGE"
+      );
+    }
+
     const order = await Order.create({
       userId: req.user.id,
       restaurantId,
+      restaurantName: priced.restaurant?.name,
+      restaurantLocation: restaurantLocation || undefined,
+      dropoff: restaurantLocation && dropoff ? dropoff : undefined,
       items: priced.items,
       totalPrice: priced.totalPrice,
       status: "pending",
@@ -207,7 +236,24 @@ app.put(
     order.status = status;
     order.statusHistory.push({ status, at: new Date(), by: req.user.id });
     if (status === "cancelled" && reason) order.cancelledReason = reason;
+
+    // Dispatch: plan the road route and a weather-adjusted estimate. Both
+    // lookups degrade gracefully, and a planning failure must not block the
+    // status change itself.
+    if (status === "on-the-way" && order.restaurantLocation && order.dropoff) {
+      try {
+        const plan = await planDelivery({
+          restaurantLocation: order.restaurantLocation.toObject(),
+          dropoff: order.dropoff.toObject(),
+        });
+        if (plan) order.delivery = plan;
+      } catch (err) {
+        console.error(`[order-service] delivery planning failed for ${order._id}: ${err.message}`);
+      }
+    }
+
     await order.save();
+    if (status === "on-the-way" && order.delivery) startCourier(order);
 
     await publishOrderEvent({
       orderId: String(order._id),

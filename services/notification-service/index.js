@@ -37,7 +37,34 @@ function deliver({ orderId, userId, restaurantId, status }) {
   return delivered;
 }
 
-const app = createApp({ registry, deliver });
+/**
+ * Sends a courier position to the customer who owns the order. Admins are not
+ * included: the order board does not show maps, and positions arrive every
+ * couple of seconds per active delivery.
+ */
+function deliverCourier({ orderId, userId, lat, lng, progress, etaAt }) {
+  const payload = JSON.stringify({
+    type: "courier_location",
+    orderId,
+    lat,
+    lng,
+    progress,
+    etaAt,
+    at: new Date().toISOString(),
+  });
+
+  let delivered = 0;
+  for (const socket of registry.socketsForUser(userId)) {
+    if (socket.readyState === socket.OPEN) {
+      socket.send(payload);
+      delivered += 1;
+    }
+  }
+
+  return delivered;
+}
+
+const app = createApp({ registry, deliver, deliverCourier });
 const server = app.listen(PORT, () =>
   console.log(`Notification Service running on port ${PORT}`)
 );

@@ -7,6 +7,7 @@ const { z } = require("zod");
 const Restaurant = require("./models/Restaurant");
 const MenuItem = require("./models/MenuItem");
 const { safeRebuild, dropMenuProjection } = require("./lib/menuProjection");
+const { lookupNutrition } = require("./lib/nutrition");
 const { validate } = require("./lib/validate");
 const { HttpError, asyncHandler, errorHandler, notFoundHandler } = require("./lib/http");
 
@@ -92,6 +93,17 @@ const itemSearchSchema = z.object({
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 
+const nutritionQuerySchema = z.object({
+  q: z.string().trim().min(2).max(120),
+});
+
+const nearbyQuerySchema = z.object({
+  lat: z.coerce.number().min(-90).max(90),
+  lng: z.coerce.number().min(-180).max(180),
+  radius: z.coerce.number().min(50).max(20000).default(1500),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+
 // -------------------- HEALTH --------------------
 app.get("/health", (_req, res) => {
   res.json({ status: "ok", service: "restaurant-service", uptime: process.uptime() });
@@ -171,6 +183,52 @@ app.get(
       .lean();
 
     res.json({ items, total: items.length });
+  })
+);
+
+/**
+ * Approximate nutrition for a dish, from Open Food Facts. Declared before
+ * `/restaurants/:id` so "nutrition" is not captured as an id.
+ */
+app.get(
+  "/restaurants/nutrition",
+  validate(nutritionQuerySchema, "query"),
+  asyncHandler(async (req, res) => {
+    let result;
+    try {
+      result = await lookupNutrition(req.validated.query.q);
+    } catch (err) {
+      // 503: the dependency is down, the request itself was fine and is retryable.
+      console.warn(`[restaurant-service] nutrition lookup failed: ${err.message}`);
+      throw new HttpError(503, "Nutrition data is unavailable right now", "UPSTREAM_UNAVAILABLE");
+    }
+
+    res.json({ query: req.validated.query.q, approximate: true, ...result });
+  })
+);
+
+/** Restaurants ordered by distance from a point, using the 2dsphere index. */
+app.get(
+  "/restaurants/nearby",
+  validate(nearbyQuerySchema, "query"),
+  asyncHandler(async (req, res) => {
+    const { lat, lng, radius, limit } = req.validated.query;
+
+    const restaurants = await Restaurant.find(
+      {
+        location: {
+          $nearSphere: {
+            $geometry: { type: "Point", coordinates: [lng, lat] },
+            $maxDistance: radius,
+          },
+        },
+      },
+      { menu: 0 }
+    )
+      .limit(limit)
+      .lean();
+
+    res.json({ restaurants, total: restaurants.length });
   })
 );
 

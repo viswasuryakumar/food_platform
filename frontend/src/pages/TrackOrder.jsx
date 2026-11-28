@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import api, { API_BASE } from "../api/axiosInstance";
@@ -9,6 +9,10 @@ import {
   isTerminal,
   progressIndex,
 } from "../lib/orderStatus";
+import OrderIdButton from "../components/OrderIdButton";
+import { formatOrderDate } from "../lib/orderFormat";
+
+const DeliveryTracker = lazy(() => import("../components/DeliveryTracker"));
 
 /** Reconnect with exponential backoff, capped, so a flapping server is not hammered. */
 const RECONNECT_BASE_MS = 1000;
@@ -23,6 +27,7 @@ export default function TrackOrder() {
   const [live, setLive] = useState(false);
   const [error, setError] = useState("");
   const [cancelling, setCancelling] = useState(false);
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
 
   const socketRef = useRef(null);
   const reconnectRef = useRef(null);
@@ -70,6 +75,16 @@ export default function TrackOrder() {
       socket.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
+
+          // Every frame carries the server's time. Comparing it with this
+          // device's clock lets the map place the courier correctly even when
+          // the device clock is wrong.
+          if (data.type === "courier_location" && data.orderId === orderId && data.at) {
+            const serverNow = new Date(data.at).getTime();
+            if (Number.isFinite(serverNow)) setClockOffsetMs(serverNow - Date.now());
+            return;
+          }
+
           if (data.type === "order_status" && data.orderId === orderId) {
             setStatus(data.status);
             // Refresh so the audit trail and any derived fields stay accurate.
@@ -128,8 +143,13 @@ export default function TrackOrder() {
     <section className="view-shell space-y-6">
       <header className="surface p-6 md:p-7">
         <p className="text-xs uppercase tracking-[0.2em] text-[#8a7c6d]">Tracking</p>
-        <h1 className="title-display mt-2">Order Status</h1>
-        <p className="muted mt-2 text-sm">Order ID: {orderId}</p>
+        <h1 className="title-display mt-2">{order?.restaurantName || "Order Status"}</h1>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {order?.createdAt && (
+            <p className="muted text-sm">Placed {formatOrderDate(order.createdAt)}</p>
+          )}
+          <OrderIdButton id={orderId} />
+        </div>
       </header>
 
       {error && (
@@ -189,6 +209,12 @@ export default function TrackOrder() {
           </button>
         )}
       </div>
+
+      {!cancelled && order?.restaurantLocation && order?.dropoff && (
+        <Suspense fallback={<div className="surface h-64 animate-pulse" />}>
+          <DeliveryTracker order={order} status={status} clockOffsetMs={clockOffsetMs} />
+        </Suspense>
+      )}
 
       {order?.statusHistory?.length > 0 && (
         <div className="surface p-6">

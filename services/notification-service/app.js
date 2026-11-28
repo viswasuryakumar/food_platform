@@ -12,7 +12,7 @@ const { validate } = require("./lib/validate");
  *
  * @param {{registry: import('./lib/registry').ConnectionRegistry, deliver: Function}} deps
  */
-function createApp({ registry, deliver }) {
+function createApp({ registry, deliver, deliverCourier }) {
   const app = express();
 
   app.use(helmet());
@@ -42,19 +42,45 @@ function createApp({ registry, deliver }) {
    * Guarded by a shared internal token: without it, anyone who can reach this
    * port could forge "your order was delivered" messages to any user.
    */
+  function requireInternal(req, _res, next) {
+    const expected = process.env.INTERNAL_SERVICE_TOKEN;
+    if (!expected || req.headers["x-internal-token"] !== expected) {
+      return next(new HttpError(403, "Internal endpoint", "FORBIDDEN"));
+    }
+    return next();
+  }
+
   app.post(
     "/notify",
-    (req, _res, next) => {
-      const expected = process.env.INTERNAL_SERVICE_TOKEN;
-      if (!expected || req.headers["x-internal-token"] !== expected) {
-        return next(new HttpError(403, "Internal endpoint", "FORBIDDEN"));
-      }
-      return next();
-    },
+    requireInternal,
     validate(notifySchema),
     asyncHandler(async (req, res) => {
       const delivered = await deliver(req.body);
       res.json({ message: "Notification dispatched", delivered });
+    })
+  );
+
+  const courierSchema = z.object({
+    orderId: z.string().trim().min(1),
+    userId: z.string().trim().min(1),
+    lat: z.number().min(-90).max(90),
+    lng: z.number().min(-180).max(180),
+    progress: z.number().min(0).max(1),
+    etaAt: z.string().trim().optional(),
+  });
+
+  /**
+   * Live courier position for an order in transit. Same internal guard as
+   * /notify: an unauthenticated caller could otherwise spoof a courier's
+   * location on any customer's map.
+   */
+  app.post(
+    "/notify/courier",
+    requireInternal,
+    validate(courierSchema),
+    asyncHandler(async (req, res) => {
+      const delivered = deliverCourier ? await deliverCourier(req.body) : 0;
+      res.json({ message: "Location dispatched", delivered });
     })
   );
 

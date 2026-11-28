@@ -120,6 +120,9 @@ function buildEnvTemplates() {
         `MONGO_URI=${mongoUri}`,
         ...shared,
         "ORDER_SERVICE_URL=http://localhost:3003",
+        // Optional: blank keeps the simulated processor. Test keys only.
+        `STRIPE_SECRET_KEY=${readSecret("STRIPE_SECRET_KEY")}`,
+        `STRIPE_PUBLISHABLE_KEY=${readSecret("STRIPE_PUBLISHABLE_KEY")}`,
         "",
       ].join("\n"),
     },

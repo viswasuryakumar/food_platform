@@ -13,7 +13,10 @@ CampusCrave is a full-stack campus food ordering platform built around a product
 - Explicit order state transitions with a complete status audit trail
 - Role-based access control, Zod validation, security headers, and rate limiting
 - Health and readiness checks for every deployed service
-- 128 automated API and unit tests, plus a deployment-blocking CI workflow
+- Stripe test-mode checkout with server-side verification of every payment
+- Live delivery map: road routing, weather-adjusted ETA, and courier positions over WebSockets
+- Real restaurants imported from OpenStreetMap, with a geospatial "nearby" query
+- 202 automated API and unit tests, plus a deployment-blocking CI workflow
 - Responsive React interface with smart order drafting and an AI assistant
 - Installable PWA with offline shell support and mobile safe-area navigation
 
@@ -45,8 +48,8 @@ The gateway is the browser's only backend entry point. It verifies sessions, app
 2. Search restaurants by name or cuisine.
 3. Select menu items or describe an order with Smart Order.
 4. Review the server-calculated total and place the order.
-5. Complete the simulated payment. Retries reuse an idempotency key.
-6. Follow live status updates and review the order timeline.
+5. Pay with Stripe (test mode) or the built-in simulated processor. Retries never charge twice.
+6. Follow live status updates, watch the courier on the map, and review the order timeline.
 
 Restaurant administrators have a separate dashboard for restaurant, menu, and order management.
 
@@ -58,6 +61,8 @@ Restaurant administrators have a separate dashboard for restaurant, menu, and or
 | API | Node.js, Express, API Gateway pattern |
 | Data | MongoDB, Mongoose |
 | Real time | WebSockets |
+| Payments | Stripe (PaymentIntents, test mode) |
+| Maps and data | Leaflet, OpenStreetMap, OSRM, Open-Meteo, TheMealDB, Open Food Facts |
 | AI | FastAPI, LangChain, LangGraph, OpenRouter/OpenAI-compatible API |
 | Quality | Jest, Supertest, ESLint, GitHub Actions |
 | Delivery | Docker, Docker Compose, Nginx, Docker Hub |
@@ -94,6 +99,42 @@ The application runs at:
 Copy `.env.example` to `.env` and set `MONGO_URI`. The setup script generates strong values for blank `JWT_SECRET` and `INTERNAL_SERVICE_TOKEN` fields and writes the service-specific environment files.
 
 To enable the AI assistant, set `OPENROUTER_API_KEY` and optionally change `OPENROUTER_MODEL`. The rest of the ordering flow works without an AI key.
+
+### Stripe (optional)
+
+Without Stripe keys the checkout uses a simulated processor. To use Stripe, add your **test** keys from the [Stripe dashboard](https://dashboard.stripe.com/test/apikeys) to `services/payment-service/.env` and restart:
+
+```
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_PUBLISHABLE_KEY=pk_test_...
+```
+
+Pay with card `4242 4242 4242 4242`, any future expiry and any CVC. Card details go from the browser straight to Stripe. The payment service then fetches the PaymentIntent from Stripe and checks that it succeeded, belongs to the order and user, and matches the order total before marking the order paid. Live keys are refused.
+
+## Real data and live tracking
+
+```bash
+npm run import:osm                       # restaurants around the default campus
+npm run import:osm -- --lat 37.87 --lng -122.26 --radius 800 --limit 20
+```
+
+The importer is idempotent; running it again updates restaurants in place.
+
+| What | Source | Real? |
+| --- | --- | --- |
+| Restaurant name, cuisine, address, coordinates, hours | OpenStreetMap (Overpass API) | Yes |
+| Dishes and photos | TheMealDB, matched by cuisine | Sample dishes, not the restaurant's own menu |
+| Prices | Generated per cuisine | No. No free source publishes menu prices |
+| Delivery route and distance | OSRM (OpenStreetMap roads) | Yes |
+| Weather adjustment to the ETA | Open-Meteo | Yes |
+| Nutrition estimate per dish | Open Food Facts | Closest product match, shown as approximate |
+| Courier position | Simulated along the real route | No. There is no driver app |
+
+Routing, weather and nutrition are soft dependencies: if one is unreachable the order still goes through, with a straight-line route, an unadjusted ETA, or no nutrition data.
+
+The courier's position is a pure function of the stored route and the clock. The order service pushes positions over the WebSocket, the browser animates between them, and a restarted service resumes in-flight deliveries from the same data.
+
+Map data © OpenStreetMap contributors. Campus coordinates and drop-off points live in `frontend/src/lib/campus.js`.
 
 Never commit `.env` files or real credentials.
 

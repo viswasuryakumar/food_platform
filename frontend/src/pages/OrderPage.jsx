@@ -2,6 +2,8 @@ import { useMemo, useState, useEffect } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import api from "../api/axiosInstance";
+import NutritionInfo from "../components/NutritionInfo";
+import { DEFAULT_DROPOFF_ID, DROPOFF_POINTS, dropoffById } from "../lib/campus";
 
 function normalizeName(value) {
   return String(value || "")
@@ -23,6 +25,7 @@ export default function OrderPage() {
   const [loading, setLoading] = useState(true);
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState("");
+  const [dropoffId, setDropoffId] = useState(DEFAULT_DROPOFF_ID);
 
   useEffect(() => {
     async function fetchRestaurant() {
@@ -43,6 +46,8 @@ export default function OrderPage() {
   }, [restaurantId]);
 
   const menu = restaurant?.menu || [];
+  /** Live tracking needs a route, which needs the restaurant's coordinates. */
+  const canTrack = restaurant?.location?.coordinates?.length === 2;
   const draftItems = useMemo(
     () =>
       Array.isArray(location.state?.draftItems)
@@ -135,9 +140,12 @@ export default function OrderPage() {
     try {
       // Only names and quantities are sent. The server prices the order from
       // the restaurant's own menu, so a tampered price here would be ignored.
+      const dropoff = dropoffById(dropoffId);
       const res = await api.post("/api/orders", {
         restaurantId,
         items: items.map((item) => ({ name: item.name, quantity: item.quantity })),
+        // Only meaningful when the restaurant has a known position to route from.
+        ...(canTrack ? { dropoff: { label: dropoff.label, lat: dropoff.lat, lng: dropoff.lng } } : {}),
       });
 
       navigate(`/payment/${res.data.order._id}`);
@@ -185,13 +193,24 @@ export default function OrderPage() {
               {menu.map((item, index) => (
                 <article
                   key={`${item.name}-${index}`}
-                  className="surface-soft flex items-center justify-between p-4"
+                  className="surface-soft flex items-center justify-between gap-3 p-4"
                 >
-                  <div>
-                    <h3 className="font-semibold text-[#342d26]">{item.name}</h3>
-                    <p className="muted text-sm">${Number(item.price).toFixed(2)}</p>
+                  <div className="flex min-w-0 items-center gap-3">
+                    {item.image && (
+                      <img
+                        src={item.image}
+                        alt=""
+                        loading="lazy"
+                        className="h-14 w-14 shrink-0 rounded-lg object-cover"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <h3 className="font-semibold text-[#342d26]">{item.name}</h3>
+                      <p className="muted text-sm">${Number(item.price).toFixed(2)}</p>
+                      <NutritionInfo key={item.name} dishName={item.name} />
+                    </div>
                   </div>
-                  <button onClick={() => addItem(item)} className="btn-soft">
+                  <button onClick={() => addItem(item)} className="btn-soft shrink-0">
                     Add
                   </button>
                 </article>
@@ -223,6 +242,26 @@ export default function OrderPage() {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {canTrack && (
+            <div className="mt-4 border-t border-[#eadfce] pt-4">
+              <label htmlFor="dropoff" className="mb-1.5 block text-sm font-medium text-[#554a3f]">
+                Deliver to
+              </label>
+              <select
+                id="dropoff"
+                className="input-field"
+                value={dropoffId}
+                onChange={(e) => setDropoffId(e.target.value)}
+              >
+                {DROPOFF_POINTS.map((point) => (
+                  <option key={point.id} value={point.id}>
+                    {point.label}
+                  </option>
+                ))}
+              </select>
             </div>
           )}
 

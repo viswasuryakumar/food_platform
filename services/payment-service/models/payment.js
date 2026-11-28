@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 
 const PAYMENT_STATUSES = Object.freeze(["succeeded", "failed"]);
 const PAYMENT_METHODS = Object.freeze(["card", "upi", "wallet"]);
+const PAYMENT_PROVIDERS = Object.freeze(["simulated", "stripe"]);
 
 const paymentSchema = new mongoose.Schema(
   {
@@ -13,6 +14,8 @@ const paymentSchema = new mongoose.Schema(
     method: { type: String, enum: PAYMENT_METHODS, default: "card" },
     status: { type: String, enum: PAYMENT_STATUSES, default: "succeeded" },
     transactionId: { type: String, required: true, unique: true },
+    /** Which processor took the money: the built-in simulator, or Stripe. */
+    provider: { type: String, enum: PAYMENT_PROVIDERS, default: "simulated" },
 
     /**
      * Client-supplied key that makes a charge safely retryable. Replaying a

@@ -35,4 +35,25 @@ async function publishOrderEvent({ orderId, userId, restaurantId, status }) {
   }
 }
 
-module.exports = { publishOrderEvent };
+/**
+ * Publishes a live courier position for an order in transit.
+ *
+ * Same fire-and-forget contract as order events, and even more so: a dropped
+ * position frame is replaced by the next one two seconds later.
+ */
+async function publishCourierLocation({ orderId, userId, lat, lng, progress, etaAt }) {
+  try {
+    await axios.post(
+      `${NOTIFICATION_SERVICE_URL}/notify/courier`,
+      { orderId, userId, lat, lng, progress, etaAt },
+      {
+        timeout: REQUEST_TIMEOUT_MS,
+        headers: { "x-internal-token": process.env.INTERNAL_SERVICE_TOKEN || "" },
+      }
+    );
+  } catch (_err) {
+    // Intentionally silent: logging every missed frame would flood the log.
+  }
+}
+
+module.exports = { publishOrderEvent, publishCourierLocation };

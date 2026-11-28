@@ -1,6 +1,7 @@
 require("dotenv").config();
 const mongoose = require("mongoose");
 const app = require("./app");
+const { resumeActiveDeliveries, stopAll } = require("./lib/courier");
 
 mongoose.set("bufferCommands", false);
 
@@ -32,10 +33,18 @@ async function startServer() {
 
   const server = app.listen(PORT, () => console.log(`Order Service running on port ${PORT}`));
 
+  // Pick up any deliveries that were mid-trip when this process last stopped.
+  resumeActiveDeliveries()
+    .then((count) => {
+      if (count > 0) console.log(`[order-service] resumed ${count} in-flight deliveries`);
+    })
+    .catch((err) => console.error(`[order-service] could not resume deliveries: ${err.message}`));
+
   // Graceful shutdown: stop accepting new connections, finish in-flight
   // requests, then close the DB pool. Without this, a deploy can drop requests.
   async function shutdown(signal) {
     console.log(`[order-service] ${signal} received, shutting down...`);
+    stopAll();
     server.close(async () => {
       await mongoose.connection.close(false);
       process.exit(0);

@@ -49,6 +49,21 @@ const restaurantSchema = new mongoose.Schema(
     isOpen: { type: Boolean, default: true },
     menu: { type: [menuItemSchema], default: [] },
 
+    /**
+     * GeoJSON point, [longitude, latitude]. `coordinates` has no default on
+     * purpose: Mongoose would otherwise write an empty array, and a 2dsphere
+     * index rejects a Point with no coordinates.
+     */
+    location: {
+      type: { type: String, enum: ["Point"] },
+      coordinates: { type: [Number], default: undefined },
+    },
+    openingHours: { type: String, trim: true, maxlength: 300 },
+    /** Where the record came from: entered by an admin, or imported. */
+    source: { type: String, enum: ["manual", "osm"], default: "manual" },
+    /** OpenStreetMap element id ("node/123"), so re-imports update in place. */
+    osmId: { type: String },
+
     /** Denormalised rating summary, recomputed when reviews change. */
     ratingAverage: { type: Number, default: 0, min: 0, max: 5 },
     ratingCount: { type: Number, default: 0, min: 0 },
@@ -65,6 +80,14 @@ restaurantSchema.pre("validate", function normalizeRestaurant() {
   this.name_normalized = normalize(this.name);
   this.cuisine_normalized = normalize(this.cuisine);
 });
+
+// Geospatial index: supports "restaurants near me" queries.
+restaurantSchema.index({ location: "2dsphere" });
+// Unique only among imported records; manual restaurants have no osmId.
+restaurantSchema.index(
+  { osmId: 1 },
+  { unique: true, partialFilterExpression: { osmId: { $type: "string" } } }
+);
 
 // Full-text search across the fields users actually search by.
 restaurantSchema.index({ name: "text", cuisine: "text", description: "text" });
