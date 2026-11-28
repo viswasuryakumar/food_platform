@@ -2,7 +2,41 @@ import { useCallback, useEffect, useState } from "react";
 import api from "../api/axiosInstance";
 import { adminActionsFor, STATUS_LABELS } from "../lib/orderStatus";
 import OrderIdButton from "../components/OrderIdButton";
-import { formatOrderDate } from "../lib/orderFormat";
+
+function formatTime(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+function dayLabel(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Unknown date";
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return "Today";
+  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return date.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() === today.getFullYear() ? {} : { year: "numeric" }),
+  });
+}
+
+/** Orders arrive newest first; keep that order and split them into day groups. */
+function groupByDay(orders) {
+  const groups = [];
+  for (const order of orders) {
+    const day = dayLabel(order.createdAt);
+    const last = groups[groups.length - 1];
+    if (last && last.day === day) last.orders.push(order);
+    else groups.push({ day, orders: [order] });
+  }
+  return groups;
+}
 
 const TABS = [
   { id: "orders", label: "Orders" },
@@ -25,6 +59,7 @@ export default function AdminDashboard() {
   // instead of pushing the order board down the page.
   const [tab, setTab] = useState("orders");
   const [onlyActionable, setOnlyActionable] = useState(false);
+  const [legacyNames, setLegacyNames] = useState({});
 
   const fetchOrders = useCallback(async () => {
     try {
@@ -117,6 +152,30 @@ export default function AdminDashboard() {
       setError(err.apiMessage || "Could not delete that restaurant.");
     }
   }
+
+  /**
+   * Orders placed before restaurant names were stored only carry an id. Look
+   * those names up once, and only when such orders are on screen.
+   */
+  const needsLegacyNames = orders.some((order) => !order.restaurantName);
+  useEffect(() => {
+    if (!needsLegacyNames) return undefined;
+    let cancelled = false;
+    api
+      .get("/api/restaurants")
+      .then((res) => {
+        if (cancelled) return;
+        const names = {};
+        for (const restaurant of Array.isArray(res.data) ? res.data : []) names[restaurant._id] = restaurant.name;
+        setLegacyNames(names);
+      })
+      .catch(() => {
+        // Non-essential: rows fall back to a generic label.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsLegacyNames]);
 
   const needsAction = (order) => adminActionsFor(order.status).length > 0;
   const actionableCount = orders.filter(needsAction).length;
@@ -315,61 +374,75 @@ export default function AdminDashboard() {
                 </button>
               </div>
             </div>
-            <div className="mt-4 grid gap-3 md:grid-cols-2">
-              {visibleOrders.map((order) => {
-                // Only transitions the server will accept from this state are
-                // offered, so the dashboard cannot present a button that 409s.
-                const actions = adminActionsFor(order.status);
+            {/* One order per row, newest first, grouped by day: the time is the
+                first thing on each row so orders can be scanned in sequence. */}
+            <div className="mt-4 space-y-5">
+              {groupByDay(visibleOrders).map(({ day, orders: dayOrders }) => (
+                <div key={day}>
+                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#8a7c6d]">
+                    {day} <span className="font-normal normal-case">· {dayOrders.length} order{dayOrders.length === 1 ? "" : "s"}</span>
+                  </h3>
+                  <ul className="divide-y divide-[#eadfce] overflow-hidden rounded-xl border border-[#eadfce] bg-[#fffcf7]">
+                    {dayOrders.map((order) => {
+                      // Only transitions the server will accept from this state are
+                      // offered, so the dashboard cannot present a button that 409s.
+                      const actions = adminActionsFor(order.status);
+                      const items = order.items.map((item) => `${item.name} × ${item.quantity}`).join(", ");
 
-                return (
-                  <article key={order._id} className="surface-soft p-3">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <p className="font-semibold text-[#2f2922]">
-                          {order.restaurantName || "Restaurant"}
-                        </p>
-                        <p className="muted text-xs">{formatOrderDate(order.createdAt)}</p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <OrderIdButton id={order._id} />
-                        <span className="status-pill">
-                          {STATUS_LABELS[order.status] || order.status}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="mt-2 space-y-1 text-sm text-[#4a4036]">
-                      {order.items.map((item, i) => (
-                        <p key={i}>
-                          {item.name} x {item.quantity}
-                        </p>
-                      ))}
-                    </div>
-                    <p className="mt-2 text-sm font-semibold text-[#2e2721]">
-                      ${Number(order.totalPrice).toFixed(2)}
-                    </p>
-
-                    {actions.length > 0 ? (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {actions.map((next) => (
-                          <button
-                            key={next}
-                            onClick={() => updateStatus(order._id, next)}
-                            className={next === "delivered" ? "btn-primary" : "btn-soft"}
+                      return (
+                        <li
+                          key={order._id}
+                          className="grid grid-cols-[4.5rem_1fr] items-center gap-x-4 gap-y-2 px-4 py-3 md:grid-cols-[4.5rem_minmax(0,1fr)_5rem_8.5rem_10rem]"
+                        >
+                          <time
+                            dateTime={order.createdAt}
+                            className="text-sm font-semibold tabular-nums text-[#2e2721]"
                           >
-                            Mark {STATUS_LABELS[next]}
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="muted mt-3 text-xs">
-                        {order.status === "pending"
-                          ? "Waiting for the customer to pay."
-                          : "No further action available."}
-                      </p>
-                    )}
-                  </article>
-                );
-              })}
+                            {formatTime(order.createdAt)}
+                          </time>
+
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-[#2f2922]">
+                              {order.restaurantName || legacyNames[order.restaurantId] || "Restaurant"}
+                            </p>
+                            <p className="muted truncate text-sm" title={items}>
+                              {items}
+                            </p>
+                            <OrderIdButton id={order._id} className="mt-1 md:hidden" />
+                          </div>
+
+                          <p className="col-start-2 text-sm font-semibold tabular-nums text-[#2e2721] md:col-start-auto md:text-right">
+                            ${Number(order.totalPrice).toFixed(2)}
+                          </p>
+
+                          <div className="col-start-2 md:col-start-auto">
+                            <span className="status-pill">{STATUS_LABELS[order.status] || order.status}</span>
+                          </div>
+
+                          <div className="col-start-2 flex flex-wrap items-center gap-2 md:col-start-auto md:justify-end">
+                            {actions.length > 0 ? (
+                              actions.map((next) => (
+                                <button
+                                  key={next}
+                                  onClick={() => updateStatus(order._id, next)}
+                                  className={`${next === "delivered" ? "btn-primary" : "btn-soft"} px-3 py-1.5`}
+                                >
+                                  Mark {STATUS_LABELS[next]}
+                                </button>
+                              ))
+                            ) : (
+                              <span className="muted text-xs">
+                                {order.status === "pending" ? "Awaiting payment" : "Done"}
+                              </span>
+                            )}
+                            <OrderIdButton id={order._id} className="hidden md:inline-flex" />
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
               {visibleOrders.length === 0 && (
                 <p className="muted text-sm">
                   {orders.length === 0 ? "No orders yet." : "Nothing needs your attention right now."}

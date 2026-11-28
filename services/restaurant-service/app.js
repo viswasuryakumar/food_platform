@@ -8,6 +8,7 @@ const Restaurant = require("./models/Restaurant");
 const MenuItem = require("./models/MenuItem");
 const { safeRebuild, dropMenuProjection } = require("./lib/menuProjection");
 const { lookupNutrition } = require("./lib/nutrition");
+const { geocode } = require("./lib/geocode");
 const { validate } = require("./lib/validate");
 const { HttpError, asyncHandler, errorHandler, notFoundHandler } = require("./lib/http");
 
@@ -86,6 +87,18 @@ const searchQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(12),
   sort: z.enum(["name", "rating", "newest"]).default("name"),
+  // Optional location: when given, results are restaurants within `radius`
+  // metres of the point, nearest first. Both coordinates or neither.
+  lat: z.coerce.number().min(-90).max(90).optional(),
+  lng: z.coerce.number().min(-180).max(180).optional(),
+  radius: z.coerce.number().min(100).max(50000).default(3000),
+}).refine((v) => (v.lat === undefined) === (v.lng === undefined), {
+  message: "lat and lng must be given together",
+  path: ["lat"],
+});
+
+const geocodeQuerySchema = z.object({
+  q: z.string().trim().min(2).max(200),
 });
 
 const itemSearchSchema = z.object({
@@ -129,7 +142,7 @@ app.get(
   "/restaurants/search",
   validate(searchQuerySchema, "query"),
   asyncHandler(async (req, res) => {
-    const { q, cuisine, page, limit, sort } = req.validated.query;
+    const { q, cuisine, page, limit, sort, lat, lng, radius } = req.validated.query;
 
     const filter = {};
     if (q) {
@@ -142,6 +155,34 @@ app.get(
       ];
     }
     if (cuisine) filter.cuisine_normalized = cuisine.toLowerCase().trim();
+
+    // Location search: nearest first, within the radius, with each
+    // restaurant's distance. $geoNear must be the first pipeline stage and
+    // takes the text filter as its own `query`, so both apply in one pass.
+    if (lat !== undefined && lng !== undefined) {
+      const [result] = await Restaurant.aggregate([
+        {
+          $geoNear: {
+            near: { type: "Point", coordinates: [lng, lat] },
+            distanceField: "distanceM",
+            maxDistance: radius,
+            spherical: true,
+            query: filter,
+          },
+        },
+        { $project: { menu: 0 } },
+        {
+          $facet: {
+            restaurants: [{ $skip: (page - 1) * limit }, { $limit: limit }],
+            total: [{ $count: "n" }],
+          },
+        },
+      ]);
+
+      const total = result.total[0]?.n || 0;
+      const restaurants = result.restaurants.map((r) => ({ ...r, distanceM: Math.round(r.distanceM) }));
+      return res.json({ restaurants, total, page, pages: Math.ceil(total / limit) || 1, radius });
+    }
 
     const sortBy = {
       name: { name_normalized: 1 },
@@ -204,6 +245,26 @@ app.get(
     }
 
     res.json({ query: req.validated.query.q, approximate: true, ...result });
+  })
+);
+
+/**
+ * Turns an address or area name ("San Jose", "1 Washington Sq") into
+ * coordinates, via OpenStreetMap's Nominatim. Lets customers pick where they
+ * are ordering from without sharing their device location.
+ */
+app.get(
+  "/restaurants/geocode",
+  validate(geocodeQuerySchema, "query"),
+  asyncHandler(async (req, res) => {
+    let result;
+    try {
+      result = await geocode(req.validated.query.q);
+    } catch (err) {
+      console.warn(`[restaurant-service] geocoding failed: ${err.message}`);
+      throw new HttpError(503, "Address lookup is unavailable right now", "UPSTREAM_UNAVAILABLE");
+    }
+    res.json({ query: req.validated.query.q, ...result });
   })
 );
 

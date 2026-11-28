@@ -58,9 +58,12 @@ export function progressAt(startedAt, etaAt, now = Date.now()) {
   return Math.min(1, Math.max(0, (now - start) / (end - start)));
 }
 
+/** Miles, with feet for very short trips: "1.0 mi", "0.4 mi", "450 ft". */
 export function formatDistance(metres) {
   if (!Number.isFinite(metres)) return "";
-  return metres < 1000 ? `${Math.round(metres / 10) * 10} m` : `${(metres / 1000).toFixed(1)} km`;
+  const miles = metres / 1609.344;
+  if (miles < 0.1) return `${Math.max(50, Math.round((metres * 3.28084) / 50) * 50)} ft`;
+  return `${miles.toFixed(1)} mi`;
 }
 
 export function formatMinutes(seconds) {

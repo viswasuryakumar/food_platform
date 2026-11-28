@@ -88,7 +88,23 @@ const Chatbot = () => {
               const redirectMatch = fullText.match(
                 /\[REDIRECT_ORDER:\s*([a-f\d]{24})\s*(?:\|\s*(\[.*?\]))?\]/is
               );
-              if (redirectMatch) {
+              // Format: [SHOW_AREA: San Jose, CA] — opens the restaurants page
+              // at that place; the page geocodes it and lists what's nearby.
+              const areaMatch = fullText.match(/\[SHOW_AREA:\s*([^\]]{2,120})\]/i);
+              if (areaMatch && !redirectMatch) {
+                const place = areaMatch[1].trim();
+                const cleanText = fullText.replace(/\[SHOW_AREA:[^\]]*\]/gi, '').trim();
+                setMessages(prev => {
+                  const updated = [...prev];
+                  updated[updated.length - 1] = {
+                    text: cleanText || `Showing restaurants near **${place}**.`,
+                    sender: 'bot'
+                  };
+                  return updated;
+                });
+                // Stay open so the conversation can continue; the page behind updates.
+                navigate(`/restaurants?${new URLSearchParams({ near: place })}`);
+              } else if (redirectMatch) {
                 const restaurantId = redirectMatch[1];
                 let draftItems = [];
                 if (redirectMatch[2]) {

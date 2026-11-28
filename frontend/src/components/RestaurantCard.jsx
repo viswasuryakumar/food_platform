@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { formatAway } from "../lib/location";
 
 export default function RestaurantCard({ rest }) {
   return (
@@ -26,7 +27,11 @@ export default function RestaurantCard({ rest }) {
 
         <div className="mt-auto flex items-center justify-between pt-4">
           <span className="text-xs uppercase tracking-wide text-[#8a7d6f]">
-            {rest.location?.coordinates?.length === 2 ? "Live tracking" : "Open now"}
+            {Number.isFinite(rest.distanceM)
+              ? formatAway(rest.distanceM)
+              : rest.location?.coordinates?.length === 2
+                ? "Live tracking"
+                : "Open now"}
           </span>
           <Link to={`/order/${rest._id}`} className="btn-primary">
             Order

@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import api from "../api/axiosInstance";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import RestaurantCard from "../components/RestaurantCard";
+import LocationPicker from "../components/LocationPicker";
+import {
+  MAX_RADIUS,
+  RADIUS_OPTIONS,
+  radiusLabel,
+  loadSavedLocation,
+  locationParams,
+  readLocationParams,
+  saveLocation,
+} from "../lib/location";
 
 const NUMBER_WORDS = {
   a: 1,
@@ -184,8 +194,87 @@ export default function Restaurants() {
     }, 300);
   }
 
-  // Server-side search: fires whenever `search` or `page` changes
+  // ---------- Location ----------
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = readLocationParams(searchParams);
+  const { point, radius, pendingQuery, showAll } = location;
+  const [changingLocation, setChangingLocation] = useState(false);
+  const [locationError, setLocationError] = useState("");
+  // Primitives, so the fetch effect re-runs only when the coordinates change,
+  // not every render (`point` is a new object each time the URL is parsed).
+  const pointLat = point?.lat;
+  const pointLng = point?.lng;
+  /** No location chosen yet: ask before listing anything. */
+  const needsLocation = !point && !pendingQuery && !showAll;
+
+  function chooseLocation(place, nextRadius = radius) {
+    const chosen = { label: place.label, lat: place.lat, lng: place.lng, radius: nextRadius };
+    saveLocation(chosen);
+    setSearchParams(locationParams(chosen));
+    setChangingLocation(false);
+    setLocationError("");
+    setPage(1);
+  }
+
+  function browseAll() {
+    setSearchParams({ all: "1" });
+    setChangingLocation(false);
+    setPage(1);
+  }
+
+  function changeRadius(value) {
+    if (!point) return;
+    chooseLocation({ label: location.label, ...point }, Number(value));
+  }
+
+  // First visit with a clean URL: reuse the location chosen last time.
+  const restoredRef = useRef(false);
   useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    if (searchParams.toString()) return;
+    const saved = loadSavedLocation();
+    if (saved) setSearchParams(locationParams(saved), { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  // A place name without coordinates — typically set by the AI assistant
+  // ("show restaurants in San Jose") — is looked up, then replaced by its point.
+  useEffect(() => {
+    if (!pendingQuery) return undefined;
+    let cancelled = false;
+
+    api
+      .get("/api/restaurants/geocode", { params: { q: pendingQuery } })
+      .then((res) => {
+        if (cancelled) return;
+        const place = res.data?.places?.[0];
+        if (!place) {
+          setLocationError(`Couldn't find "${pendingQuery}". Try another address or area.`);
+          setSearchParams({}, { replace: true });
+          return;
+        }
+        const chosen = { label: place.label, lat: place.lat, lng: place.lng, radius };
+        saveLocation(chosen);
+        setSearchParams(locationParams(chosen), { replace: true });
+        setPage(1);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLocationError(err.apiMessage || "Address lookup is unavailable right now.");
+        setSearchParams({}, { replace: true });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingQuery, radius, setSearchParams]);
+
+  // Server-side search: fires whenever the query, page or location changes
+  useEffect(() => {
+    if (needsLocation || pendingQuery) {
+      setLoading(false);
+      return undefined;
+    }
     let cancelled = false;
     async function fetchRestaurants() {
       setLoading(true);
@@ -193,6 +282,11 @@ export default function Restaurants() {
       try {
         const params = new URLSearchParams({ page, limit: 12 });
         if (search.trim()) params.set("q", search.trim());
+        if (pointLat !== undefined && pointLng !== undefined) {
+          params.set("lat", String(pointLat));
+          params.set("lng", String(pointLng));
+          params.set("radius", String(radius));
+        }
         const res = await api.get(`/api/restaurants/search?${params}`);
         if (cancelled) return;
         const data = res.data || {};
@@ -208,7 +302,7 @@ export default function Restaurants() {
     }
     fetchRestaurants();
     return () => { cancelled = true; };
-  }, [search, page]);
+  }, [search, page, pointLat, pointLng, radius, needsLocation, pendingQuery]);
 
   // Fetch the full catalog (with menus) lazily when Smart Order is opened
   const catalogFetchedRef = useRef(false);
@@ -359,7 +453,75 @@ export default function Restaurants() {
             </div>
           )}
         </div>
+
+        {!needsLocation && (
+          <div className="mt-5 border-t border-[#eadfce] pt-4">
+            {changingLocation ? (
+              <div className="space-y-2">
+                <p className="text-sm font-medium text-[#554a3f]">Change location</p>
+                <LocationPicker compact onSelect={(place) => chooseLocation(place)} onShowAll={browseAll} />
+                <button
+                  type="button"
+                  onClick={() => setChangingLocation(false)}
+                  className="text-sm font-medium text-[#8a5a44] hover:underline"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+                <span className="text-[#554a3f]" aria-hidden="true">📍</span>
+                {pendingQuery ? (
+                  <span className="text-[#554a3f]">Finding “{pendingQuery}”…</span>
+                ) : point ? (
+                  <>
+                    <span className="text-[#554a3f]">
+                      Near <strong className="font-semibold text-[#2e2721]">{location.label || "your location"}</strong>
+                    </span>
+                    <label className="flex items-center gap-1.5 text-[#554a3f]">
+                      within
+                      <select
+                        value={radius}
+                        onChange={(e) => changeRadius(e.target.value)}
+                        className="rounded-lg border border-[#e4d9cb] bg-white px-2 py-1 text-sm"
+                        aria-label="Search radius"
+                      >
+                        {RADIUS_OPTIONS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                        {!RADIUS_OPTIONS.some((o) => o.value === radius) && (
+                          <option value={radius}>{radiusLabel(radius)}</option>
+                        )}
+                      </select>
+                    </label>
+                  </>
+                ) : (
+                  <span className="text-[#554a3f]">Showing all restaurants</span>
+                )}
+                {!pendingQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setChangingLocation(true)}
+                    className="font-medium text-[#8a5a44] hover:underline"
+                  >
+                    {point ? "Change" : "Choose a location"}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </header>
+
+      {locationError && (
+        <p role="alert" className="rounded-xl border border-[#e8c9bc] bg-[#f9e7df] px-4 py-3 text-sm text-[#8a4330]">
+          {locationError}
+        </p>
+      )}
+
+      {needsLocation && <LocationPicker onSelect={(place) => chooseLocation(place)} onShowAll={browseAll} />}
 
       {assistantEnabled && (
         <section className="surface space-y-4 p-5 md:p-6">
@@ -417,7 +579,7 @@ export default function Restaurants() {
         </p>
       )}
 
-      {loading ? (
+      {needsLocation ? null : loading || pendingQuery ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {[...Array(6)].map((_, i) => (
             <div key={i} className="surface h-44 animate-pulse" />
@@ -425,8 +587,35 @@ export default function Restaurants() {
         </div>
       ) : restaurants.length === 0 ? (
         <div className="surface p-8 text-center">
-          <p className="text-lg font-semibold">No restaurants found</p>
-          <p className="muted mt-1 text-sm">Try another search term.</p>
+          {point ? (
+            <>
+              <p className="text-lg font-semibold">
+                No restaurants within {radiusLabel(radius)} of {location.label || "this location"}
+              </p>
+              <p className="muted mt-1 text-sm">
+                {search.trim() ? "Try another search term, or " : ""}
+                Our kitchens are currently around downtown San Jose.
+              </p>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {radius < MAX_RADIUS && (
+                  <button type="button" className="btn-soft" onClick={() => changeRadius(MAX_RADIUS)}>
+                    Search within {radiusLabel(MAX_RADIUS)}
+                  </button>
+                )}
+                <button type="button" className="btn-soft" onClick={() => setChangingLocation(true)}>
+                  Change location
+                </button>
+                <button type="button" className="btn-soft" onClick={browseAll}>
+                  Browse all
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="text-lg font-semibold">No restaurants found</p>
+              <p className="muted mt-1 text-sm">Try another search term.</p>
+            </>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -437,7 +626,7 @@ export default function Restaurants() {
       )}
 
       {/* Pagination controls */}
-      {!loading && totalPages > 1 && (
+      {!loading && !needsLocation && totalPages > 1 && (
         <div className="flex items-center justify-center gap-3 pt-2">
           <button
             id="search-prev-page"
