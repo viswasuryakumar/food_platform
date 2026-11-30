@@ -1,0 +1,77 @@
+name: Deploy to Hugging Face Space
+
+# Free single-container hosting. After CI passes on main, the repository is
+# pushed to a Hugging Face Docker Space, which builds deploy/huggingface/
+# Dockerfile and serves the whole app on one public URL.
+#
+# One-time setup (repository Settings -> Secrets and variables -> Actions):
+#   HF_TOKEN  a Hugging Face access token with "write" permission
+#   HF_SPACE  the Space to deploy to, as "<username>/<space-name>"
+# The app's own secrets (MONGO_URI, JWT_SECRET, ...) are set on the Space,
+# not here. Without HF_TOKEN this workflow skips itself.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-hf
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    # Only after a green CI run of a push to main (or when started by hand).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check configuration
+        id: config
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE: ${{ secrets.HF_SPACE }}
+        run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE" ]; then
+            echo "::notice::HF_TOKEN or HF_SPACE is not set; skipping the Hugging Face deploy."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.enabled == 'true'
+        with:
+          # Deploy exactly the commit that CI tested.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Push to the Space
+        if: steps.config.outputs.enabled == 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE: ${{ secrets.HF_SPACE }}
+        run: |
+          set -euo pipefail
+          SHA=$(git rev-parse --short HEAD)
+
+          # A Space reads its Dockerfile and its metadata README from the
+          # repository root, so assemble that layout in a clean directory.
+          mkdir /tmp/space
+          git archive HEAD | tar -x -C /tmp/space
+          cd /tmp/space
+          rm -rf .github
+          cp deploy/huggingface/Dockerfile Dockerfile
+          cp deploy/huggingface/README.md README.md
+
+          git init -q -b main
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Deploy ${SHA} from GitHub"
+
+          HF_USER="${HF_SPACE%%/*}"
+          git push --force "https://${HF_USER}:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" main
+          echo "Deployed ${SHA}: https://huggingface.co/spaces/${HF_SPACE}"

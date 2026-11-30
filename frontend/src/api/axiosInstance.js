@@ -1,6 +1,20 @@
 import axios from "axios";
 
-export const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:3000";
+/**
+ * Where the API lives. `VITE_API_URL=same-origin` (used by the single-container
+ * deployment, where the gateway also serves this app) means "the server this
+ * page came from", expressed as an empty base so requests stay relative.
+ */
+const configuredApi = import.meta.env.VITE_API_URL;
+export const API_BASE =
+  configuredApi === "same-origin" ? "" : configuredApi || "http://localhost:3000";
+
+/** WebSocket base matching API_BASE: ws(s)://host of the API, or of this page. */
+export function websocketBase() {
+  if (API_BASE) return API_BASE.replace(/^http/, "ws");
+  const { protocol, host } = window.location;
+  return `${protocol === "https:" ? "wss" : "ws"}://${host}`;
+}
 
 const api = axios.create({ baseURL: API_BASE });
 

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useSelector } from "react-redux";
-import api, { API_BASE } from "../api/axiosInstance";
+import api, { websocketBase } from "../api/axiosInstance";
 import {
   ORDER_FLOW,
   STATUS_LABELS,
@@ -62,7 +62,7 @@ export default function TrackOrder() {
        * updates silently never arrived. The token goes in the query string
        * because the browser WebSocket API cannot set request headers.
        */
-      const wsUrl = `${API_BASE.replace(/^http/, "ws")}/api/notifications?token=${encodeURIComponent(token)}`;
+      const wsUrl = `${websocketBase()}/api/notifications?token=${encodeURIComponent(token)}`;
       const socket = new WebSocket(wsUrl);
       socketRef.current = socket;
 

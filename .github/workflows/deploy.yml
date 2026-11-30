@@ -1,8 +1,9 @@
-name: Build, Push & Deploy
+name: Deploy to DigitalOcean (manual)
 
+# The original multi-container deployment to a DigitalOcean droplet. It is
+# manual-only now: the live demo runs on Hugging Face (deploy-hf.yml), and this
+# workflow needs a droplet plus DROPLET_* and DOCKER_* secrets to succeed.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:

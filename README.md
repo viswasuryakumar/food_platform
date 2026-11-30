@@ -168,7 +168,23 @@ The root test command runs all five Node service suites. CI runs those suites in
 
 ## Deployment
 
-The repository includes production Docker images and a GitHub Actions workflow for a Docker Compose host.
+### Free: one container on Hugging Face Spaces
+
+`deploy/huggingface/Dockerfile` packages the whole platform into one image: all six services and the AI agent run as separate processes under a small supervisor (`deploy/start.js`) that restarts any that crash, and the gateway also serves the built frontend, so the app has one public URL. A free Hugging Face **Docker Space** (16 GB RAM, no credit card) runs it, with MongoDB Atlas's free tier as the database. The Space sleeps after 48 hours without visitors and wakes on the next visit.
+
+One-time setup:
+
+1. Create a Space at huggingface.co/new-space: SDK **Docker**, template **Blank**, hardware **CPU basic (free)**, visibility **Public**.
+2. In the Space's **Settings → Variables and secrets**, add these secrets: `MONGO_URI`, `JWT_SECRET`, `INTERNAL_SERVICE_TOKEN`, `OPENROUTER_API_KEY` (optional: `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`).
+3. Create a Hugging Face access token with **write** permission.
+4. In this GitHub repository's **Settings → Secrets and variables → Actions**, add `HF_TOKEN` (the token) and `HF_SPACE` (`<username>/<space-name>`).
+5. Run **Actions → Deploy to Hugging Face Space → Run workflow**. After that, every push to `main` that passes CI deploys automatically.
+
+To test the image locally: `docker build -f deploy/huggingface/Dockerfile -t campuscrave .` then `docker run -p 7860:7860 --env-file <file with the secrets above> campuscrave`, and open http://localhost:7860.
+
+### Self-hosted: Docker Compose
+
+The repository also includes per-service Docker images and a manual GitHub Actions workflow (`deploy.yml`) for a Docker Compose host such as a DigitalOcean droplet.
 
 Required GitHub Actions secrets:
 

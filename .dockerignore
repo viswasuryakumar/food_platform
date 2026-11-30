@@ -1,11 +1,26 @@
-node_modules
-npm-debug.log
+# Applies to builds whose context is the repository root, i.e. the
+# single-container image in deploy/huggingface. Each service's own Dockerfile
+# builds from its own folder and is unaffected.
+#
+# Patterns are anchored at the context root, so "**/" is needed to reach
+# nested folders. Without it every service's .env (secrets) and node_modules
+# would be copied into the image.
+
+**/node_modules
+**/.env
+**/.env.*
+!**/.env.example
+**/.venv
+**/.venv*
+**/__pycache__
+**/*.pyc
+**/dist
+**/build
+**/coverage
+**/*.log
 .git
-.env
-__pycache__
-*.pyc
-Dockerfile
-docker-compose.yml
+.github
 .vscode
-dist
-build
+.claude
+scratch
+docker-compose.yml

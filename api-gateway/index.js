@@ -1,4 +1,5 @@
 require("dotenv").config();
+const path = require("path");
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
@@ -10,6 +11,23 @@ const { createProxyMiddleware } = require("http-proxy-middleware");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+/**
+ * Behind a hosting proxy every request arrives from the proxy's address, so
+ * per-IP rate limits would lump all visitors together and one busy visitor
+ * could lock everyone out. TRUST_PROXY is the number of proxy hops in front
+ * of the gateway (e.g. 1); unset means the gateway is reached directly.
+ */
+if (process.env.TRUST_PROXY) {
+  app.set("trust proxy", Number(process.env.TRUST_PROXY) || process.env.TRUST_PROXY);
+}
+
+/**
+ * Single-container deployments serve the built frontend from the gateway, so
+ * the whole app lives on one origin and one port. Unset in development, where
+ * Vite serves the frontend.
+ */
+const STATIC_DIR = process.env.STATIC_DIR ? path.resolve(process.env.STATIC_DIR) : null;
 
 if (!process.env.JWT_SECRET) {
   console.error("FATAL: JWT_SECRET is not set. Refusing to start.");
@@ -35,7 +53,58 @@ const SERVICES = {
 };
 
 // -------------------- BASE MIDDLEWARE --------------------
-app.use(helmet());
+/**
+ * As a pure API the gateway keeps helmet's defaults. When it also serves the
+ * web app, the content-security policy has to admit what the pages load:
+ * OpenStreetMap tiles and dish photos (any https image), Stripe's card form,
+ * Google Fonts, and same-origin WebSockets. `frame-ancestors` replaces the
+ * X-Frame-Options header so the app can be embedded by its host page (e.g. a
+ * Hugging Face Space) but not by arbitrary sites.
+ */
+const FRAME_ANCESTORS = (process.env.FRAME_ANCESTORS || "'self'").split(/\s+/).filter(Boolean);
+app.use(
+  STATIC_DIR
+    ? helmet({
+        frameguard: false,
+        contentSecurityPolicy: {
+          directives: {
+            "default-src": ["'self'"],
+            "script-src": ["'self'", "https://js.stripe.com"],
+            "frame-src": ["'self'", "https://js.stripe.com", "https://hooks.stripe.com"],
+            "connect-src": ["'self'", "wss:", "https://api.stripe.com"],
+            "img-src": ["'self'", "data:", "blob:", "https:"],
+            "style-src": ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+            "font-src": ["'self'", "data:", "https://fonts.gstatic.com"],
+            "worker-src": ["'self'"],
+            "manifest-src": ["'self'"],
+            "frame-ancestors": FRAME_ANCESTORS,
+            "object-src": ["'none'"],
+            "base-uri": ["'self'"],
+          },
+        },
+      })
+    : helmet()
+);
+
+// Built frontend assets. Placed before rate limiting so a page load's dozens
+// of asset requests don't consume a visitor's API budget. Only files that
+// exist are served; everything else falls through to the API routes.
+if (STATIC_DIR) {
+  app.use(
+    express.static(STATIC_DIR, {
+      index: false,
+      setHeaders(res, filePath) {
+        // Fingerprinted bundles can be cached for good; the HTML shell and the
+        // service worker must be re-checked so new deploys reach visitors.
+        if (/[\\/]assets[\\/]/.test(filePath)) {
+          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        } else {
+          res.setHeader("Cache-Control", "no-cache");
+        }
+      },
+    })
+  );
+}
 app.use(
   cors({
     origin: process.env.CORS_ORIGIN?.split(",").map((o) => o.trim()) || true,
@@ -243,6 +312,15 @@ app.use(
   requireAuth,
   serviceProxy("notification", SERVICES.notification, "")
 );
+
+// Client-side routes (/restaurants, /track/:id, …) all load the app shell;
+// React Router takes it from there. API and health paths keep their JSON 404.
+if (STATIC_DIR) {
+  app.get(/^\/(?!api(?:\/|$)|health(?:\/|$)).*/, (req, res) => {
+    res.setHeader("Cache-Control", "no-cache");
+    res.sendFile(path.join(STATIC_DIR, "index.html"));
+  });
+}
 
 app.use((req, res) => {
   res.status(404).json({
