@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import DemoLogin from "../components/DemoLogin";
 
 const highlights = [
   {
@@ -20,9 +21,11 @@ const highlights = [
 
 const engineering = [
   "Six independently deployable services",
-  "128 automated API and unit tests",
+  "231 automated API and unit tests",
+  "Stripe checkout with server-side verification",
+  "Live courier map over WebSockets",
+  "Real restaurants anywhere via OpenStreetMap",
   "Role-based access and validated inputs",
-  "WebSocket status notifications",
 ];
 
 export default function Home() {
@@ -44,11 +47,15 @@ export default function Home() {
             CampusCrave brings every campus kitchen into one fast, reliable ordering experience—from discovery and payment to live order tracking.
           </p>
 
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-            <Link to="/register" className="btn-primary px-6 py-3">
-              Start an order <span aria-hidden="true" className="ml-2">→</span>
+          <DemoLogin className="mt-8 max-w-xl" />
+
+          <div className="mt-5 flex flex-col gap-3 sm:flex-row">
+            <Link to="/register" className="btn-soft px-6 py-3">
+              Create your own account <span aria-hidden="true" className="ml-2">→</span>
             </Link>
-            <Link to="/login" className="btn-soft px-6 py-3">Sign in to the demo</Link>
+            <Link to="/login" className="px-2 py-3 text-sm font-semibold text-[#9e4d35] hover:underline">
+              Sign in
+            </Link>
           </div>
 
           <div className="mt-10 flex flex-wrap gap-x-7 gap-y-3 border-t border-[#dfd2c4] pt-5 text-sm text-[#66594d]">
@@ -62,7 +69,7 @@ export default function Home() {
           <img
             src="/campuscrave-hero.jpg"
             alt="Burger, bowl, sushi, dosa, and iced coffee arranged around a phone with order tracking"
-            className="h-full w-full object-cover"
+            className="absolute inset-0 h-full w-full object-cover"
             fetchPriority="high"
           />
           <div className="hero-status-card">

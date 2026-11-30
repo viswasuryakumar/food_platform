@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import api from "../api/axiosInstance";
 import { useDispatch } from "react-redux";
 import { login } from "../redux/authSlice";
+import DemoLogin from "../components/DemoLogin";
 
 export default function Login() {
   const [email, setEmail] = useState("");
@@ -111,6 +112,14 @@ export default function Login() {
           </p>
         </div>
       </div>
+
+      <DemoLogin
+        className="mx-auto mt-6 max-w-4xl"
+        onFill={(account) => {
+          setEmail(account.email);
+          setPassword(account.password);
+        }}
+      />
     </section>
   );
 }

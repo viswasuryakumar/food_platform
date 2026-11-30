@@ -42,6 +42,17 @@ flowchart LR
 
 The gateway is the browser's only backend entry point. It verifies sessions, applies request limits, forwards HTTP traffic, and proxies WebSocket upgrades. Internal service mutations require a separate shared token.
 
+## Live demo accounts
+
+The landing page has one-click demo sign-in, so visitors don't need to register:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Customer | `demo@campuscrave.app` | `CampusCrave2026!` |
+| Restaurant admin | `admin.demo@campuscrave.app` | `CampusCrave2026!` |
+
+Create or reset them with `npm run seed:demo` (also undoes any profile edits visitors made). The demo admin can see and advance every order, which is the point of the demo. Hide the panel with `VITE_DEMO_ENABLED=false` at build time.
+
 ## Product flow
 
 1. Create an account or sign in.

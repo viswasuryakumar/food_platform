@@ -9,6 +9,7 @@
     "setup:run": "npm run setup && npm run dev",
     "test": "node scripts/test-all.js",
     "import:osm": "node services/restaurant-service/scripts/import-osm.js",
+    "seed:demo": "node services/user-service/scripts/seed-demo-users.js",
     "migrate": "node services/payment-service/migrations/001-backfill-idempotency-keys.js"
   },
   "keywords": [],

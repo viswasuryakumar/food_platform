@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { BrowserRouter, Navigate, Routes, Route } from "react-router-dom";
 import { useSelector } from "react-redux";
+import { selectIsAdmin } from "./redux/authSlice";
 import Home from "./pages/Home";
 import Navbar from "./components/Navbar";
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -28,6 +29,7 @@ function PageLoader() {
 
 export default function App() {
   const isAuthenticated = useSelector((state) => state.auth.isAuthenticated);
+  const isAdmin = useSelector(selectIsAdmin);
 
   return (
     <BrowserRouter>
@@ -37,7 +39,15 @@ export default function App() {
         <main>
           <Suspense fallback={<PageLoader />}>
           <Routes>
-            <Route path="/" element={isAuthenticated ? <Navigate to="/restaurants" replace /> : <Home />} />
+            {/* Signed-in visitors skip the landing page: admins to their order
+                board, customers to browsing. This also decides where a demo
+                sign-in from the landing page ends up. */}
+            <Route
+              path="/"
+              element={
+                isAuthenticated ? <Navigate to={isAdmin ? "/admin" : "/restaurants"} replace /> : <Home />
+              }
+            />
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
             <Route path="/restaurants" element={<ProtectedRoute><Restaurants /></ProtectedRoute>} />
